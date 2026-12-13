@@ -76,6 +76,20 @@ jobs:
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
 
+      - name: Use Flow's app icon (the generated project starts with a placeholder)
+        if: env.HAS_SIGNING == 'true'
+        run: |
+          set -euo pipefail
+          ICONS=$(find src-tauri/gen/apple -type d -name "AppIcon.appiconset" | head -1)
+          cp src-tauri/icons/ios/*.png "$ICONS/"
+          # Every image the icon set lists must exist, or Xcode drops it.
+          node -e "
+            const fs = require('fs'); const dir = process.argv[1];
+            const names = JSON.parse(fs.readFileSync(dir + '/Contents.json', 'utf8')).images.map((i) => i.filename).filter(Boolean);
+            const missing = names.filter((n) => !fs.existsSync('src-tauri/icons/ios/' + n));
+            if (!names.length || missing.length) { console.error('Icons not replaced:', missing); process.exit(1); }
+          " "$ICONS"
+
       - name: Add iCloud Drive (so the vault syncs with the computer)
         if: env.HAS_SIGNING == 'true'
         run: |
