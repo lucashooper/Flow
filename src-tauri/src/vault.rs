@@ -14,7 +14,7 @@ use base64::Engine;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use tauri::http::{Request, Response, StatusCode};
-use tauri::{Manager, Runtime, State, UriSchemeContext};
+use tauri::{Manager, Runtime, State, UriSchemeContext, UriSchemeResponder};
 
 /// The vault folder currently open in this window.
 #[derive(Default)]
@@ -32,6 +32,13 @@ fn root(state: &State<'_, VaultState>) -> Result<PathBuf, String> {
         .map_err(|_| "vault lock poisoned".to_string())?
         .clone()
         .ok_or_else(|| "No vault is open".to_string())
+}
+
+/// Run file work off the main thread. On iPhone, reading a file iCloud hasn't
+/// downloaded yet waits for the download, and doing that on the main thread
+/// freezes the app (iOS then kills it).
+async fn off_main<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// Join a vault-relative path onto the root, refusing anything that could
@@ -92,8 +99,12 @@ pub struct FolderInfo {
 
 /// Look at a folder before opening it (used by the vault picker).
 #[tauri::command]
-pub fn vault_inspect(path: String) -> FolderInfo {
-    let p = PathBuf::from(&path);
+pub async fn vault_inspect(path: String) -> Result<FolderInfo, String> {
+    off_main(move || Ok(inspect(&path))).await
+}
+
+fn inspect(path: &str) -> FolderInfo {
+    let p = PathBuf::from(path);
     let exists = p.is_dir();
     let is_vault = p.join(META_DIR).join("vault.json").is_file();
     let is_empty = !exists
@@ -109,7 +120,13 @@ pub fn vault_inspect(path: String) -> FolderInfo {
 }
 
 #[tauri::command]
-pub fn vault_open(root: String, create: bool, state: State<'_, VaultState>) -> Result<(), String> {
+pub async fn vault_open(root: String, create: bool, state: State<'_, VaultState>) -> Result<(), String> {
+    let path = off_main(move || open_folder(root, create)).await?;
+    *state.0.lock().map_err(|_| "vault lock poisoned")? = Some(path);
+    Ok(())
+}
+
+fn open_folder(root: String, create: bool) -> Result<PathBuf, String> {
     let path = PathBuf::from(&root);
     if !path.is_absolute() {
         return Err("The vault location must be a full folder path".into());
@@ -123,43 +140,47 @@ pub fn vault_open(root: String, create: bool, state: State<'_, VaultState>) -> R
             ));
         }
     }
-    *state.0.lock().map_err(|_| "vault lock poisoned")? = Some(path);
-    Ok(())
+    Ok(path)
 }
 
 #[tauri::command]
-pub fn vault_read_text(path: String, state: State<'_, VaultState>) -> Result<Option<String>, String> {
+pub async fn vault_read_text(path: String, state: State<'_, VaultState>) -> Result<Option<String>, String> {
     let full = resolve(&root(&state)?, &path)?;
-    match fs::read_to_string(&full) {
+    off_main(move || match fs::read_to_string(&full) {
         Ok(s) => Ok(Some(s)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Could not read {}: {e}", full.display())),
-    }
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn vault_write_text(path: String, contents: String, state: State<'_, VaultState>) -> Result<u64, String> {
+pub async fn vault_write_text(path: String, contents: String, state: State<'_, VaultState>) -> Result<u64, String> {
     let full = resolve(&root(&state)?, &path)?;
-    write_atomic(&full, contents.as_bytes())
+    off_main(move || write_atomic(&full, contents.as_bytes())).await
 }
 
 #[tauri::command]
-pub fn vault_write_bytes(path: String, base64: String, state: State<'_, VaultState>) -> Result<u64, String> {
+pub async fn vault_write_bytes(path: String, base64: String, state: State<'_, VaultState>) -> Result<u64, String> {
     let full = resolve(&root(&state)?, &path)?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(base64.as_bytes())
-        .map_err(|e| format!("Bad file data: {e}"))?;
-    write_atomic(&full, &bytes)
+    off_main(move || {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(base64.as_bytes())
+            .map_err(|e| format!("Bad file data: {e}"))?;
+        write_atomic(&full, &bytes)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn vault_remove(path: String, state: State<'_, VaultState>) -> Result<(), String> {
+pub async fn vault_remove(path: String, state: State<'_, VaultState>) -> Result<(), String> {
     let full = resolve(&root(&state)?, &path)?;
-    match fs::remove_file(&full) {
+    off_main(move || match fs::remove_file(&full) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("Could not delete {}: {e}", full.display())),
-    }
+    })
+    .await
 }
 
 fn is_hidden(name: &str) -> bool {
@@ -195,18 +216,25 @@ fn collect_notes(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, u
 
 /// Every note file in the vault (all `.json` files outside hidden folders and attachments/).
 #[tauri::command]
-pub fn vault_list_note_files(state: State<'_, VaultState>) -> Result<Vec<(String, u64)>, String> {
+pub async fn vault_list_note_files(state: State<'_, VaultState>) -> Result<Vec<(String, u64)>, String> {
     let root = root(&state)?;
-    let mut out = Vec::new();
-    collect_notes(&root, &root, 0, &mut out);
-    Ok(out)
+    off_main(move || {
+        let mut out = Vec::new();
+        collect_notes(&root, &root, 0, &mut out);
+        Ok(out)
+    })
+    .await
 }
 
 /// Entries of one folder inside the vault: (name, is_dir, modified ms). Missing folder = empty.
 #[tauri::command]
-pub fn vault_list_dir(path: String, state: State<'_, VaultState>) -> Result<Vec<(String, bool, u64)>, String> {
+pub async fn vault_list_dir(path: String, state: State<'_, VaultState>) -> Result<Vec<(String, bool, u64)>, String> {
     let full = resolve(&root(&state)?, &path)?;
-    let Ok(entries) = fs::read_dir(&full) else { return Ok(Vec::new()) };
+    off_main(move || list_dir(&full)).await
+}
+
+fn list_dir(full: &Path) -> Result<Vec<(String, bool, u64)>, String> {
+    let Ok(entries) = fs::read_dir(full) else { return Ok(Vec::new()) };
     Ok(entries
         .flatten()
         .filter_map(|e| {
@@ -255,10 +283,13 @@ fn prune(dir: &Path, depth: usize) -> bool {
 
 /// Remove folders left empty after notes were moved, renamed or deleted.
 #[tauri::command]
-pub fn vault_prune_empty_dirs(state: State<'_, VaultState>) -> Result<(), String> {
+pub async fn vault_prune_empty_dirs(state: State<'_, VaultState>) -> Result<(), String> {
     let root = root(&state)?;
-    prune(&root, 0);
-    Ok(())
+    off_main(move || {
+        prune(&root, 0);
+        Ok(())
+    })
+    .await
 }
 
 fn mime_for(path: &Path) -> &'static str {
@@ -292,10 +323,16 @@ fn respond(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Cow<'stati
 }
 
 /// Serves `flowvault://localhost/attachments/<file>` from the open vault so
-/// images saved in the vault display inside notes.
-pub fn protocol_handler<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+/// images saved in the vault display inside notes. Files are read on a
+/// background thread (see `off_main`).
+pub fn protocol_handler<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let state = ctx.app_handle().state::<VaultState>();
-    let Ok(root) = root(&state) else {
+    let root = root(&state);
+    std::thread::spawn(move || responder.respond(serve_attachment(root, request)));
+}
+
+fn serve_attachment(root: Result<PathBuf, String>, request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let Ok(root) = root else {
         return respond(StatusCode::NOT_FOUND, "text/plain", b"No vault open".to_vec());
     };
     let raw = request.uri().path().trim_start_matches('/');

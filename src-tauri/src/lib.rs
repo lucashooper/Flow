@@ -16,7 +16,7 @@ pub fn run() {
 
     builder
         .manage(vault::VaultState::default())
-        .register_uri_scheme_protocol("flowvault", vault::protocol_handler)
+        .register_asynchronous_uri_scheme_protocol("flowvault", vault::protocol_handler)
         .invoke_handler(tauri::generate_handler![
             vault::vault_inspect,
             vault::vault_open,
