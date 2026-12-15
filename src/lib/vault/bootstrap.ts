@@ -39,7 +39,9 @@ export async function bootstrapVault(): Promise<void> {
     /* ignore */
   }
 
-  // iPhone: make sure files iCloud hasn't downloaded yet are fetched first.
+  // iPhone: this also gives the app access to its iCloud folder for this launch
+  // (without it the vault looks missing after a restart), then fetches files
+  // iCloud hasn't downloaded yet.
   if (isIOSApp()) await requestICloudDownloads(path);
 
   const fs = await TauriVaultFS.open(path, { create: false });

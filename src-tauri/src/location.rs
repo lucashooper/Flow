@@ -61,6 +61,12 @@ pub async fn vault_icloud_download(root: String) -> Result<usize, String> {
     {
         return tauri::async_runtime::spawn_blocking(move || {
             use objc2_foundation::{NSFileManager, NSString, NSURL};
+            // iOS only lets the app reach its iCloud folder after it has asked
+            // for it in this launch, so ask before touching the vault.
+            static ICLOUD_READY: std::sync::Once = std::sync::Once::new();
+            ICLOUD_READY.call_once(|| {
+                let _ = icloud_documents();
+            });
             let mut count = 0;
             let mut stack = vec![std::path::PathBuf::from(&root)];
             while let Some(dir) = stack.pop() {
