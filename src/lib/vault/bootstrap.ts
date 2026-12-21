@@ -11,7 +11,7 @@ async function requestICloudDownloads(root: string) {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     const n = await invoke<number>('vault_icloud_download', { root });
-    if (n > 0) console.log(`☁️ Downloading ${n} file(s) from iCloud`);
+    if (n > 0) console.log(`☁️ Asked iCloud for ${n} file(s)`);
   } catch (e) {
     console.warn('iCloud download request failed', e);
   }

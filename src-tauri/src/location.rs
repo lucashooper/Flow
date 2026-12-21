@@ -76,13 +76,22 @@ pub async fn vault_icloud_download(root: String) -> Result<usize, String> {
                     let path = entry.path();
                     if path.is_dir() {
                         stack.push(path);
-                    } else if name.starts_with('.') && name.ends_with(".icloud") {
-                        let real = dir.join(&name[1..name.len() - ".icloud".len()]);
-                        #[allow(unused_unsafe)]
-                        unsafe {
-                            let url = NSURL::fileURLWithPath(&NSString::from_str(&real.to_string_lossy()));
-                            let _ = NSFileManager::defaultManager().startDownloadingUbiquitousItemAtURL_error(&url);
-                        }
+                        continue;
+                    }
+                    // Older iOS shows a file that isn't downloaded as ".Name.icloud";
+                    // newer iOS keeps its real name, so ask for every file. Asking
+                    // for a file that's already downloaded does nothing.
+                    let real = if name.starts_with('.') && name.ends_with(".icloud") {
+                        dir.join(&name[1..name.len() - ".icloud".len()])
+                    } else {
+                        path
+                    };
+                    #[allow(unused_unsafe)]
+                    let asked = unsafe {
+                        let url = NSURL::fileURLWithPath(&NSString::from_str(&real.to_string_lossy()));
+                        NSFileManager::defaultManager().startDownloadingUbiquitousItemAtURL_error(&url).is_ok()
+                    };
+                    if asked {
                         count += 1;
                     }
                 }
