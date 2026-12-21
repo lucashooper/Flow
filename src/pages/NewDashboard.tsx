@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { readPluginSetting } from '../utils/pluginSettings';
 import { LearningProvider } from '../contexts/LearningContext';
 import { GapCaptureModal, GapInboxModal } from '../components/learning/GapModals';
 import { ReviewSession } from '../components/learning/ReviewSession';
@@ -38,10 +39,17 @@ export const NewDashboard = () => {
     const saved = localStorage.getItem('isStatsVisible');
     return saved !== null ? JSON.parse(saved) : false;
   });
-  const [breakRemindersEnabled] = useState(() => {
-    const saved = localStorage.getItem('breakRemindersEnabled');
-    return saved !== null ? JSON.parse(saved) : false;
-  });
+  const [breakRemindersEnabled, setBreakRemindersEnabled] = useState(() => readPluginSetting('breakRemindersEnabled', false));
+  // Follow the Settings switch without needing a restart.
+  useEffect(() => {
+    const sync = () => setBreakRemindersEnabled(readPluginSetting('breakRemindersEnabled', false));
+    window.addEventListener('pluginSettingsChanged', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('pluginSettingsChanged', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [searchParams] = useSearchParams();
   const searchQuery = searchParams.get('search') || '';

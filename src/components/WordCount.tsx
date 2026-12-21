@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Editor } from '@tiptap/react';
 import { FileText, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { readPluginSetting } from '../utils/pluginSettings';
 
 interface WordCountProps {
   editor: Editor | null;
@@ -26,10 +27,7 @@ function computeTextStats(text: string): TextStats {
 }
 
 export const WordCount = ({ editor, noteTitle }: WordCountProps) => {
-  const [pluginEnabled, setPluginEnabled] = useState(() => {
-    const saved = localStorage.getItem('wordCountEnabled');
-    return saved !== null ? JSON.parse(saved) : true;
-  });
+  const [pluginEnabled, setPluginEnabled] = useState(() => readPluginSetting('wordCountEnabled', true));
   const [isVisible, setIsVisible] = useState(() => {
     return localStorage.getItem('wordCountVisible') === 'true';
   });
@@ -74,8 +72,10 @@ export const WordCount = ({ editor, noteTitle }: WordCountProps) => {
     localStorage.setItem('wordCountVisible', isVisible.toString());
   }, [isVisible]);
 
+  // Functional update: the toolbar listener below is set up once, so it must
+  // not use the value of isVisible from when it was created.
   const toggleVisibility = () => {
-    setIsVisible(!isVisible);
+    setIsVisible((visible) => !visible);
   };
 
   useEffect(() => {
@@ -84,14 +84,15 @@ export const WordCount = ({ editor, noteTitle }: WordCountProps) => {
     return () => window.removeEventListener('toggleWordCount', handler as EventListener);
   }, []);
 
-  // Listen for plugin state changes
+  // Follow the Settings switch (same window) and other windows.
   useEffect(() => {
-    const handler = () => {
-      const saved = localStorage.getItem('wordCountEnabled');
-      setPluginEnabled(saved !== null ? JSON.parse(saved) : true);
-    };
+    const handler = () => setPluginEnabled(readPluginSetting('wordCountEnabled', true));
+    window.addEventListener('pluginSettingsChanged', handler);
     window.addEventListener('storage', handler);
-    return () => window.removeEventListener('storage', handler);
+    return () => {
+      window.removeEventListener('pluginSettingsChanged', handler);
+      window.removeEventListener('storage', handler);
+    };
   }, []);
 
   // Don't render if plugin is disabled
