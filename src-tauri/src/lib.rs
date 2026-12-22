@@ -3,8 +3,30 @@ mod location;
 mod vault;
 mod voice;
 
+/// Macs only underline spelling and grammar mistakes in an app's text once these
+/// settings are on, and they start off. Turn them on the first time; if they
+/// were already set (e.g. switched off from the right-click menu), leave them.
+#[cfg(target_os = "macos")]
+fn enable_spell_check() {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    #[allow(unused_unsafe)]
+    unsafe {
+        let defaults = NSUserDefaults::standardUserDefaults();
+        for name in ["WebContinuousSpellCheckingEnabled", "WebGrammarCheckingEnabled"] {
+            let key = NSString::from_str(name);
+            if defaults.objectForKey(&key).is_none() {
+                defaults.setBool_forKey(true, &key);
+            }
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before the window exists: the web view reads these once.
+    #[cfg(target_os = "macos")]
+    enable_spell_check();
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

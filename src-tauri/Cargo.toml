@@ -30,6 +30,10 @@ tauri-plugin-updater = "2"
 # 🎤 Speech to text on the computer itself (whisper.cpp).
 whisper-rs = "0.16"
 
+# Mac: turn on the system spelling and grammar check.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", features = ["NSUserDefaults", "NSString"] }
+
 # iPhone: find the app's iCloud Drive folder.
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
