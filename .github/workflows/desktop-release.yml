@@ -37,7 +37,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-latest
+            os: macos-26-intel # macos-latest (Apple Silicon) often has no free machines; the build is universal either way
             args: --target universal-apple-darwin --bundles app,dmg
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
           - name: Windows
