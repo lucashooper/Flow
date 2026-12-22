@@ -8,7 +8,7 @@ import { supabase } from '../lib/supabase';
 import { FeedbackModal } from './FeedbackModal';
 import { SyncDiagnostics } from './SyncDiagnostics';
 import { readPluginSetting, writePluginSetting } from '../utils/pluginSettings';
-import { getEnglishVariant, isGrammarCheckEnabled, setEnglishVariant, type EnglishVariant } from '../lib/grammar/checker';
+import { areGrammarRulesEnabled, getEnglishVariant, isGrammarCheckEnabled, setEnglishVariant, type EnglishVariant } from '../lib/grammar/checker';
 
 type SettingsSection = 'profile' | 'appearance' | 'editor' | 'plugins' | 'features' | 'security' | 'sync' | 'learning' | 'updates';
 
@@ -52,6 +52,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps) => {
     return saved !== null ? JSON.parse(saved) : true;
   });
   const [grammarCheckEnabled, setGrammarCheckEnabled] = useState(isGrammarCheckEnabled);
+  const [grammarRulesEnabled, setGrammarRulesEnabled] = useState(areGrammarRulesEnabled);
   const [englishVariant, setEnglishVariantState] = useState<EnglishVariant>(getEnglishVariant);
   const [wordCountEnabled, setWordCountEnabled] = useState(() => {
     const saved = localStorage.getItem('wordCountEnabled');
@@ -747,11 +748,12 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps) => {
                       {/* Spelling & grammar */}
                       <div className="flex items-center justify-between p-4 rounded-lg" style={{ backgroundColor: 'var(--bg-elev)', borderColor: 'var(--border)', border: '1px solid' }}>
                         <div className="flex-1 pr-4">
-                          <h4 className="text-sm font-medium mb-1" style={{ color: 'var(--text)' }}>Spelling &amp; Grammar</h4>
+                          <h4 className="text-sm font-medium mb-1" style={{ color: 'var(--text)' }}>Spell Check</h4>
                           <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                            Underline mistakes and click them for suggestions. English only. Runs on this device; your notes aren't sent anywhere.
+                            Underline misspelled words and click them for suggestions. English only. Runs on this device; your notes aren't sent anywhere.
                           </p>
                           {grammarCheckEnabled && (
+                            <div className="mt-3 flex flex-wrap items-center gap-4">
                             <select
                               value={englishVariant}
                               aria-label="Type of English"
@@ -760,7 +762,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps) => {
                                 setEnglishVariantState(value);
                                 setEnglishVariant(value);
                               }}
-                              className="mt-3 px-3 py-1.5 rounded-lg text-xs focus:outline-none"
+                              className="px-3 py-1.5 rounded-lg text-xs focus:outline-none"
                               style={{ backgroundColor: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)' }}
                             >
                               <option value="british">British English</option>
@@ -769,6 +771,18 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps) => {
                               <option value="canadian">Canadian English</option>
                               <option value="indian">Indian English</option>
                             </select>
+                            <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--muted)' }}>
+                              <input
+                                type="checkbox"
+                                checked={grammarRulesEnabled}
+                                onChange={(e) => {
+                                  setGrammarRulesEnabled(e.target.checked);
+                                  writePluginSetting('grammarRulesEnabled', e.target.checked);
+                                }}
+                              />
+                              Also check grammar (blue)
+                            </label>
+                            </div>
                           )}
                         </div>
                         <button
@@ -777,7 +791,7 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps) => {
                             setGrammarCheckEnabled(newValue);
                             writePluginSetting('grammarCheckEnabled', newValue);
                           }}
-                          aria-label="Spelling and grammar"
+                          aria-label="Spell check"
                           aria-pressed={grammarCheckEnabled}
                           className="relative inline-flex h-6 w-11 items-center rounded-full transition-colors"
                           style={{ backgroundColor: grammarCheckEnabled ? 'var(--accent)' : '#3f3f46' }}

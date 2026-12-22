@@ -25,6 +25,7 @@ export type GrammarIssue = {
 export type EnglishVariant = 'american' | 'british' | 'australian' | 'canadian' | 'indian';
 
 const ENABLED_KEY = 'grammarCheckEnabled';
+const GRAMMAR_RULES_KEY = 'grammarRulesEnabled';
 const VARIANT_KEY = 'grammarEnglish';
 const WORDS_KEY = 'grammarWords';
 const IGNORED_KEY = 'grammarIgnored';
@@ -46,6 +47,11 @@ const RULES_OFF = [
 /** On by default in the computer apps. Browsers and iPhone already have their own spellcheck. */
 export function isGrammarCheckEnabled(): boolean {
   return readPluginSetting(ENABLED_KEY, isDesktopApp() && !isIOSApp());
+}
+
+/** Grammar suggestions on top of spelling. Off unless asked for. */
+export function areGrammarRulesEnabled(): boolean {
+  return readPluginSetting(GRAMMAR_RULES_KEY, false);
 }
 
 export function getEnglishVariant(): EnglishVariant {
@@ -87,18 +93,24 @@ function addToList(key: string, value: string) {
 
 const issueKey = (issue: GrammarIssue) => `${issue.title}|${issue.text}|${issue.message}`;
 
-export const addWordToDictionary = (word: string) => addToList(WORDS_KEY, word.toLowerCase());
+/** "Bostrom's" and "Bostrom" are the same dictionary word. */
+const dictionaryForm = (word: string) => word.toLowerCase().replace(/['’]s$/, '');
+
+export const addWordToDictionary = (word: string) => addToList(WORDS_KEY, dictionaryForm(word));
 export const ignoreIssue = (issue: GrammarIssue) => addToList(IGNORED_KEY, issueKey(issue));
 
-/** Drops anything the user added to their dictionary or chose to ignore. */
+/** Drops grammar unless it's switched on, and anything the user added to their dictionary or chose to ignore. */
 export function makeIssueFilter(): (issue: GrammarIssue) => boolean {
-  const words = new Set(readList(WORDS_KEY));
+  const grammar = areGrammarRulesEnabled();
+  const words = new Set(readList(WORDS_KEY).map(dictionaryForm));
   const ignored = new Set(readList(IGNORED_KEY));
-  return (issue) => !(issue.isSpelling && words.has(issue.text.toLowerCase())) && !ignored.has(issueKey(issue));
+  return (issue) =>
+    (issue.isSpelling ? !words.has(dictionaryForm(issue.text)) : grammar) && !ignored.has(issueKey(issue));
 }
 
 let linterPromise: Promise<WorkerLinter> | null = null;
 let linterVariant: EnglishVariant | null = null;
+let variantReady: Promise<void> | null = null;
 
 /** Results by paragraph text, so only paragraphs that changed are checked again. */
 const cache = new Map<string, GrammarIssue[]>();
@@ -119,10 +131,25 @@ async function createLinter(): Promise<WorkerLinter> {
 
   const linter = new WorkerLinter({ binary: createBinaryModuleFromUrl(blobUrl, 'full') });
   await linter.setup();
+  return linter;
+}
+
+async function applyVariant(linter: WorkerLinter, variant: EnglishVariant): Promise<void> {
+  cache.clear();
+  const { Dialect } = await import('harper.js');
+  await linter.setDialect(
+    {
+      american: Dialect.American,
+      british: Dialect.British,
+      australian: Dialect.Australian,
+      canadian: Dialect.Canadian,
+      indian: Dialect.Indian,
+    }[variant],
+  );
+  // Has to come after setDialect, which puts every rule back to its default.
   const config = await linter.getLintConfig();
   for (const rule of RULES_OFF) config[rule] = false;
   await linter.setLintConfig(config);
-  return linter;
 }
 
 async function getLinter(): Promise<WorkerLinter> {
@@ -134,18 +161,10 @@ async function getLinter(): Promise<WorkerLinter> {
   const variant = getEnglishVariant();
   if (variant !== linterVariant) {
     linterVariant = variant;
-    cache.clear();
-    const { Dialect } = await import('harper.js');
-    await linter.setDialect(
-      {
-        american: Dialect.American,
-        british: Dialect.British,
-        australian: Dialect.Australian,
-        canadian: Dialect.Canadian,
-        indian: Dialect.Indian,
-      }[variant],
-    );
+    variantReady = applyVariant(linter, variant);
   }
+  // In split view two notes check at once: neither may start before the rules are set.
+  await variantReady;
   return linter;
 }
 
@@ -160,7 +179,9 @@ function toIssue(text: string, lint: Lint): GrammarIssue | null {
   const { start, end } = lint.span();
   const kind = lint.lint_kind();
   const problem = text.slice(start, end);
-  const isSpelling = kind === 'Spelling';
+  // "teh" and "alot" come back as other kinds, but they're spelling mistakes too.
+  const isSpelling =
+    kind === 'Spelling' || ((kind === 'Typo' || kind === 'BoundaryError') && /^\p{L}[\p{L}'’]*$/u.test(problem));
 
   if (isSpelling) {
     // Acronyms, links, emails, file names and codes aren't misspellings.
