@@ -20,7 +20,7 @@ import { ColoredBold } from '../extensions/ColoredBold';
 // import { QuoteMark } from '../extensions/QuoteMark'; // Disabled - causing glitching bug
 import { DrawingNode } from '../extensions/DrawingNode';
 import { EmojiIconDecorator } from '../extensions/EmojiIconDecorator';
-// import { SpellCheck } from '../extensions/SpellCheck'; // Disabled - using browser native
+import { GrammarCheck, isGrammarCheckActive, type OpenGrammarIssue } from '../extensions/GrammarCheck';
 import 'prosemirror-view/style/prosemirror.css';
 import { Bold, Italic, Code, Link as LinkIcon, Minus, Plus, Pencil, List, MoreVertical, Quote } from 'lucide-react';
 import { useEffect, useState, useRef, useCallback } from 'react';
@@ -29,6 +29,7 @@ import type { StarredFormattingAction } from '../utils/applyFormattingAction';
 import { ContextMenu } from './ContextMenu';
 import { PersistentDrawingLayer } from './PersistentDrawingLayer';
 import { WordCount } from './WordCount';
+import { GrammarPopup } from './GrammarPopup';
 import { supabase } from '../lib/supabase';
 import { AutoItalicQuotes } from '../extensions/AutoItalicQuotes';
 import { Mathematics } from '@tiptap/extension-mathematics';
@@ -77,6 +78,8 @@ export const TiptapEditor = ({ content, onChange, drawingData: initialDrawingDat
   const [showBubbleMenu, setShowBubbleMenu] = useState(false);
   const [bubbleMenuPosition, setBubbleMenuPosition] = useState<{ top: number; left: number } | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; text: string; misspelledWord?: string; suggestions?: string[] } | null>(null);
+  const [grammarIssue, setGrammarIssue] = useState<OpenGrammarIssue | null>(null);
+  const closeGrammarIssue = useCallback(() => setGrammarIssue(null), []);
   const [isDrawingMode, setIsDrawingMode] = useState(false);
   const isInternalUpdate = useRef(false);
   const suppressChangeRef = useRef(true);
@@ -216,7 +219,6 @@ export const TiptapEditor = ({ content, onChange, drawingData: initialDrawingDat
       ColoredBold,
       AutoItalicQuotes,
       // QuoteMark, // ❌ DISABLED - causing glitching bug when pressing Enter inside quotes
-      // SpellCheck, // ❌ DISABLED - causing 6+ second delays, using browser native instead
       DrawingNode,
       Placeholder.configure({
         placeholder: placeholder || 'Start writing...',
@@ -258,7 +260,7 @@ export const TiptapEditor = ({ content, onChange, drawingData: initialDrawingDat
           throwOnError: false,
         },
       }),
-      // SpellCheck, // Disabled - using browser native spell check
+      GrammarCheck.configure({ onOpen: setGrammarIssue }),
     ],
     content,
     onCreate: ({ editor: createdEditor }) => {
@@ -283,11 +285,12 @@ export const TiptapEditor = ({ content, onChange, drawingData: initialDrawingDat
       }, 500);
     },
     editorProps: {
-      attributes: {
+      attributes: (state) => ({
         class: 'prose prose-invert max-w-none focus:outline-none min-h-full',
         style: `line-height: 1.7; color: #e0e0e0; max-width: ${getEditorContentMaxWidth()}px; margin: 0 auto; padding: 1.5rem 2rem; width: 100%;`,
-        spellcheck: 'true',
-      },
+        // The system's own spellcheck steps aside once Flow's is running, so words aren't underlined twice.
+        spellcheck: isGrammarCheckActive(state) ? 'false' : 'true',
+      }),
       handlePaste: (view, event) => {
         const clipboardData = event.clipboardData;
         if (!clipboardData) {
@@ -1410,6 +1413,9 @@ export const TiptapEditor = ({ content, onChange, drawingData: initialDrawingDat
       {/* Word Count */}
       <WordCount editor={editor} noteTitle={noteTitle} />
 
+      {/* Spelling and grammar suggestions */}
+      {editor && grammarIssue && <GrammarPopup editor={editor} open={grammarIssue} onClose={closeGrammarIssue} />}
+
       {/* Editor */}
       <EditorContent 
         editor={editor} 
@@ -1862,6 +1868,21 @@ export const TiptapEditor = ({ content, onChange, drawingData: initialDrawingDat
           text-decoration-thickness: 1.5px;
           text-underline-offset: 2px;
           cursor: pointer;
+        }
+
+        /* Spelling (red) and grammar (blue) mistakes */
+        .ProseMirror .grammar-issue {
+          text-decoration: underline wavy #ef4444 1.5px;
+          text-underline-offset: 3px;
+          text-decoration-skip-ink: none;
+          cursor: pointer;
+        }
+        .ProseMirror .grammar-issue-grammar {
+          text-decoration-color: #3b82f6;
+        }
+        .ProseMirror[contenteditable="false"] .grammar-issue {
+          text-decoration: none;
+          cursor: inherit;
         }
 
         /* Smooth color transitions */
